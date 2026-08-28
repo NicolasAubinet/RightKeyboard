@@ -28,6 +28,8 @@ namespace RightKeyboard
         private ToolStripMenuItem autostartItem;
         private ToolStripMenuItem loggingItem;
 
+        private readonly Timer arbitrationTimeout = new Timer();
+
         private LowLevelKeyboardHook hook;
         private MappingsForm mappingsForm;
         private bool promptOpen;
@@ -45,6 +47,21 @@ namespace RightKeyboard
             watcher = new KeyboardWatcher(registry, config);
             watcher.UnknownDeviceUsed += OnUnknownDeviceUsed;
             watcher.SystemLayoutChangeRequested += OnSystemLayoutChangeRequested;
+
+            // Backstop only. A held keystroke is normally released the moment the raw input naming
+            // the keyboard reaches the message loop, not when this fires.
+            arbitrationTimeout.Interval = KeyboardWatcher.MaxArbitrationMs;
+            arbitrationTimeout.Tick += (sender, args) =>
+            {
+                arbitrationTimeout.Stop();
+                watcher.CompleteArbitration(true);
+            };
+            watcher.ArbitrationStarted += () =>
+            {
+                arbitrationTimeout.Stop();
+                arbitrationTimeout.Start();
+            };
+            watcher.ArbitrationFinished += () => arbitrationTimeout.Stop();
 
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             ShowInTaskbar = false;
@@ -120,9 +137,6 @@ namespace RightKeyboard
                     OnDeviceChange(message.WParam.ToInt32());
                     break;
 
-                case KeyboardWatcher.WM_ARBITRATE:
-                    watcher.ResolveArbitration();
-                    return;
             }
 
             base.WndProc(ref message);

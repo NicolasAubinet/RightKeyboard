@@ -22,11 +22,8 @@ namespace RightKeyboard.Input
     /// </summary>
     public sealed class KeyboardWatcher
     {
-        /// <summary>Posted to the owner window to finish arbitrating a swallowed keystroke.</summary>
-        public const int WM_ARBITRATE = 0x0400 + 17;
-
-        private const int MaxArbitrationRetries = 40;
-        private const int MaxArbitrationMs = 60;
+        /// <summary>How long a swallowed keystroke may be held before it is replayed regardless.</summary>
+        public const int MaxArbitrationMs = 80;
 
         private readonly DeviceRegistry registry;
         private readonly Dictionary<string, KeyboardLayout> layoutCache = new Dictionary<string, KeyboardLayout>(StringComparer.OrdinalIgnoreCase);
@@ -42,8 +39,6 @@ namespace RightKeyboard.Input
         private bool deviceChangePending;
 
         private bool arbitrating;
-        private int arbitrationRetries;
-        private long rawInputSequenceAtArbitrationStart;
         private uint lastKeyTimeMs;
 
         private uint cachedInjectablePid;
@@ -63,6 +58,12 @@ namespace RightKeyboard.Input
 
         /// <summary>Raised when the watcher wants the slow, system wide switch done off the keystroke path.</summary>
         public event Action<uint> SystemLayoutChangeRequested;
+
+        /// <summary>Raised when a keystroke is held back, so the owner can arm the timeout backstop.</summary>
+        public event Action ArbitrationStarted;
+
+        /// <summary>Raised when the held keystrokes have been replayed.</summary>
+        public event Action ArbitrationFinished;
 
         public KeyboardWatcher(DeviceRegistry registry, AppConfig config)
         {
@@ -119,6 +120,12 @@ namespace RightKeyboard.Input
             currentDevice = registry.Resolve(header.hDevice);
             deviceChangePending = true;
             Log.Write("Active keyboard: " + (currentDevice?.Description ?? "unknown") + " [" + (currentDevice?.StableId ?? "?") + "]");
+
+            // This is the information a swallowed keystroke was waiting for.
+            if (arbitrating)
+            {
+                CompleteArbitration(false);
+            }
             return true;
         }
 
@@ -201,46 +208,40 @@ namespace RightKeyboard.Input
             }
 
             arbitrating = true;
-            arbitrationRetries = 0;
-            rawInputSequenceAtArbitrationStart = rawInputSequence;
             arbitrationClock.Restart();
             pendingKeys.Add(new PendingKey { Key = key, IsKeyDown = true });
-            API.PostMessage(ownerWindow, WM_ARBITRATE, IntPtr.Zero, IntPtr.Zero);
+            ArbitrationStarted?.Invoke();
             return true;
         }
 
         /// <summary>
-        /// Runs on the message loop, where raw input can actually be delivered. Re-posts itself until
-        /// the raw input for the swallowed keystroke shows up, then switches and replays.
+        /// Finishes a held-back keystroke: either because the raw input identifying the keyboard has
+        /// just been delivered to the message loop, or because the backstop timer gave up waiting.
         /// </summary>
-        public void ResolveArbitration()
+        public void CompleteArbitration(bool timedOut)
         {
             if (!arbitrating)
             {
                 return;
             }
 
-            DrainRawInput();
-
-            bool identified = rawInputSequence != rawInputSequenceAtArbitrationStart;
-            if (!identified && arbitrationRetries < MaxArbitrationRetries && arbitrationClock.ElapsedMilliseconds < MaxArbitrationMs)
-            {
-                arbitrationRetries++;
-                API.PostMessage(ownerWindow, WM_ARBITRATE, IntPtr.Zero, IntPtr.Zero);
-                return;
-            }
-
-            if (identified && deviceChangePending)
-            {
-                ApplyLayoutToForeground();
-            }
-            else if (!identified)
+            if (timedOut)
             {
                 Log.Write("Raw input did not arrive within " + MaxArbitrationMs + " ms; replaying the key unchanged");
             }
+            else if (deviceChangePending)
+            {
+                ApplyLayoutToForeground();
+            }
 
-            FlushPendingKeys();
+            Log.Write("Arbitration finished after " + arbitrationClock.ElapsedMilliseconds + " ms, replaying "
+                      + pendingKeys.Count + " key(s)");
+
+            // Cleared before replaying so that a key pressed during the replay is passed straight
+            // through rather than queued behind keys that are already on their way out.
             arbitrating = false;
+            FlushPendingKeys();
+            ArbitrationFinished?.Invoke();
         }
 
         /// <summary>Switches the layout for the keyboard already identified, and replays the key.</summary>
@@ -311,7 +312,7 @@ namespace RightKeyboard.Input
 
             LayoutSwitcher.ApplyToForeground(foregroundWindow, target.Hkl);
             SystemLayoutChangeRequested?.Invoke(target.Hkl);
-            Log.Write("Switched to " + target.Name + " for " + device.Description + " after " + arbitrationRetries + " retries");
+            Log.Write("Switched to " + target.Name + " for " + device.Description);
         }
 
         private void FlushPendingKeys()
