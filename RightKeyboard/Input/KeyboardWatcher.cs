@@ -111,22 +111,22 @@ namespace RightKeyboard.Input
 
             rawInputSequence++;
 
-            if (header.hDevice == currentDeviceHandle)
+            bool deviceChanged = header.hDevice != currentDeviceHandle;
+            if (deviceChanged)
             {
-                return false;
+                currentDeviceHandle = header.hDevice;
+                currentDevice = registry.Resolve(header.hDevice);
+                deviceChangePending = true;
+                Log.Write("Active keyboard: " + (currentDevice?.Description ?? "unknown") + " [" + (currentDevice?.StableId ?? "?") + "]");
             }
 
-            currentDeviceHandle = header.hDevice;
-            currentDevice = registry.Resolve(header.hDevice);
-            deviceChangePending = true;
-            Log.Write("Active keyboard: " + (currentDevice?.Description ?? "unknown") + " [" + (currentDevice?.StableId ?? "?") + "]");
-
-            // This is the information a swallowed keystroke was waiting for.
+            // Any raw input identifies the keystroke being held, whether or not it named a different
+            // keyboard. Releasing only on a change left every arbitration to run to the full timeout.
             if (arbitrating)
             {
                 CompleteArbitration(false);
             }
-            return true;
+            return deviceChanged;
         }
 
         /// <summary>Forgets the active device so the next keystroke is re-evaluated.</summary>

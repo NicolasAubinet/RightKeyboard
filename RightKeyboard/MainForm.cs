@@ -249,6 +249,8 @@ namespace RightKeyboard
                 promptOpen = false;
                 watcher.Paused = false;
                 watcher.InvalidateCurrentDevice();
+                // The Keyboards window, if open, is showing the state from before this assignment.
+                RefreshMappingsFormIfOpen();
             }
         }
 

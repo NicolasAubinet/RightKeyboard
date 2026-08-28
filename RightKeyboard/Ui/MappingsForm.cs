@@ -88,9 +88,10 @@ namespace RightKeyboard.Ui
                 Text = "Close",
                 Size = new Size(90, 26),
                 Location = new Point(538, 302),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-                DialogResult = DialogResult.OK
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
             };
+            // This window is modeless, so DialogResult would not close it.
+            closeButton.Click += (sender, args) => Close();
 
             Controls.AddRange(new Control[] { deviceList, assignButton, renameButton, forgetButton, resetButton, closeButton });
             AcceptButton = closeButton;
