@@ -1,278 +1,394 @@
 using System;
 using System.Collections.Generic;
-using System.Windows.Forms;
-using RightKeyboard.Win32;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using RightKeyboard.Config;
+using RightKeyboard.Devices;
+using RightKeyboard.Input;
+using RightKeyboard.Ui;
+using RightKeyboard.Win32;
 
 namespace RightKeyboard
 {
-    public partial class MainForm : Form
+    /// <summary>
+    /// Hidden message-only window that owns the raw input registration and the tray icon.
+    /// </summary>
+    public sealed class MainForm : Form
     {
-        private IntPtr hCurrentDevice = IntPtr.Zero;
+        private readonly AppConfig config;
+        private readonly DeviceRegistry registry;
+        private readonly KeyboardWatcher watcher;
 
-        private bool selectingLayout = false;
-        private IntPtr currentLayoutHkl;
-        private readonly LayoutSelectionDialog layoutSelectionDialog = new LayoutSelectionDialog();
+        private readonly NotifyIcon trayIcon = new NotifyIcon();
+        private readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
+        private ToolStripMenuItem fixFirstKeystrokeItem;
+        private ToolStripMenuItem promptItem;
+        private ToolStripMenuItem autostartItem;
+        private ToolStripMenuItem loggingItem;
 
-        private readonly Dictionary<IntPtr, Layout> languageMappings = new Dictionary<IntPtr, Layout>();
-
-        private readonly Dictionary<string, IntPtr> devicesByName = new Dictionary<string, IntPtr>();
+        private LowLevelKeyboardHook hook;
+        private MappingsForm mappingsForm;
+        private bool promptOpen;
+        private readonly HashSet<string> promptedThisSession = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public MainForm()
         {
-            InitializeComponent();
+            config = ConfigStore.Load();
+            Log.Enabled = config.LoggingEnabled;
+            Log.Write("RightKeyboard starting, config at " + ConfigStore.FilePath);
 
-            RAWINPUTDEVICE rawInputDevice = new RAWINPUTDEVICE(1, 6, API.RIDEV_INPUTSINK, this);
-            bool ok = API.RegisterRawInputDevices(rawInputDevice);
-            if (!ok)
-            {
-                throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
-            }
-            Debug.Assert(ok);
+            registry = new DeviceRegistry();
+            watcher = new KeyboardWatcher(registry, config);
+            watcher.UnknownDeviceUsed += OnUnknownDeviceUsed;
+            watcher.SystemLayoutChangeRequested += OnSystemLayoutChangeRequested;
 
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            ShowInTaskbar = false;
             WindowState = FormWindowState.Minimized;
+            Text = "RightKeyboard";
+            ClientSize = new Size(1, 1);
 
-            LoadDeviceList();
-            LoadConfiguration();
+            BuildTrayMenu();
         }
 
-        protected override void OnClosed(EventArgs e)
+        #region Lifetime
+
+        /// <summary>Keeps the form off screen while still creating the handle raw input needs.</summary>
+        protected override void SetVisibleCore(bool value)
         {
-            base.OnClosed(e);
-            SaveConfiguration();
+            if (!IsHandleCreated)
+            {
+                CreateHandle();
+            }
+            base.SetVisibleCore(false);
         }
 
-        private void SaveConfiguration()
+        protected override void OnHandleCreated(EventArgs e)
         {
-            try
+            base.OnHandleCreated(e);
+
+            watcher.Attach(Handle);
+
+            // RIDEV_DEVNOTIFY is what v1 was missing: without it nothing tells us a keyboard was
+            // plugged back in, and its new device handle stays unknown.
+            var keyboards = new RAWINPUTDEVICE(1, 6, API.RIDEV_INPUTSINK | API.RIDEV_DEVNOTIFY, Handle);
+            if (!API.RegisterRawInputDevices(keyboards))
             {
-                var mappings = new List<string>();
-                foreach (KeyValuePair<string, IntPtr> entry in devicesByName)
-                {
-                    if (languageMappings.TryGetValue(entry.Value, out Layout layout))
-                        mappings.Add(string.Format("{0}={1}", entry.Key, layout.Hkl));
-                }
-                Properties.Settings.Default.Mappings = string.Join(";", mappings);
-                Properties.Settings.Default.Save();
+                MessageBox.Show(
+                    "RightKeyboard could not register for keyboard input and will not be able to detect which keyboard you are typing on.",
+                    "RightKeyboard", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            catch (Exception err)
-            {
-                MessageBox.Show("Could not save the configuration. Reason: " + err.Message);
-            }
+
+            // Installed only once the window exists: the hook drains raw input from this window queue.
+            ApplyHookSetting();
         }
 
-        private void LoadConfiguration()
+        protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(Properties.Settings.Default.Mappings))
-                    return;
-
-                foreach (var line in Properties.Settings.Default.Mappings.Split(';'))
-                {
-                    string[] parts = line.Split('=');
-                    Debug.Assert(parts.Length == 2);
-
-                    string deviceName = parts[0];
-                    var hkl = (IntPtr)Int32.Parse(parts[1]);
-
-                    if (devicesByName.TryGetValue(deviceName, out IntPtr deviceHandle))
-                    {
-                        var l = new Layout((ushort)hkl, deviceName);
-                        l.Hkl = hkl;
-                        languageMappings.Add(deviceHandle, l);
-
-                    }
-                }
-            }
-            catch (Exception err)
-            {
-                MessageBox.Show("Could not load the configuration. Reason: " + err.Message);
-            }
+            hook?.Dispose();
+            trayIcon.Visible = false;
+            trayIcon.Dispose();
+            base.OnFormClosed(e);
         }
 
-        private void LoadDeviceList()
-        {
-            foreach (API.RAWINPUTDEVICELIST rawInputDevice in API.GetRawInputDeviceList())
-            {
-                if (rawInputDevice.dwType == API.RIM_TYPEKEYBOARD)
-                {
-                    IntPtr deviceHandle = rawInputDevice.hDevice;
-                    string deviceName = API.GetRawInputDeviceName(deviceHandle);
-                    devicesByName.Add(deviceName, deviceHandle);
-                }
-            }
-        }
+        #endregion
 
-        protected override void OnLoad(EventArgs e)
-        {
-            base.OnLoad(e);
-            Hide();
-        }
+        #region Message handling
 
         protected override void WndProc(ref Message message)
         {
             switch (message.Msg)
             {
                 case API.WM_INPUT:
-                    if (!selectingLayout)
-                    {
-                        ProcessInputMessage(message);
-                    }
+                    OnRawInput(message.LParam);
                     break;
 
-                case API.WM_POWERBROADCAST:
-                    ProcessPowerMessage(message);
+                case API.WM_INPUT_DEVICE_CHANGE:
+                    OnDeviceChange(message.WParam.ToInt32());
                     break;
 
-                default:
-                    base.WndProc(ref message);
-                    break;
+                case KeyboardWatcher.WM_ARBITRATE:
+                    watcher.ResolveArbitration();
+                    return;
+            }
+
+            base.WndProc(ref message);
+        }
+
+        private void OnRawInput(IntPtr rawInputHandle)
+        {
+            if (promptOpen)
+            {
+                return;
+            }
+
+            watcher.ProcessRawInput(rawInputHandle);
+
+            // With the hook installed the switch happens there, synchronously, before the key is
+            // delivered. Doing it here as well would only re-apply what is already active.
+            if (hook == null || !hook.IsInstalled)
+            {
+                watcher.ApplyLayoutForCurrentDevice();
             }
         }
 
-        private void ProcessPowerMessage(Message message)
+        private void OnDeviceChange(int change)
         {
-            switch (message.WParam.ToInt32())
-            {
-                case API.PBT_APMQUERYSUSPEND:
-                    Debug.WriteLine("PBT_APMQUERYSUSPEND");
-                    break;
-
-                case API.PBT_APMQUERYSTANDBY:
-                    Debug.WriteLine("PBT_APMQUERYSTANDBY");
-                    break;
-
-                case API.PBT_APMQUERYSUSPENDFAILED:
-                    Debug.WriteLine("PBT_APMQUERYSUSPENDFAILED");
-                    break;
-
-                case API.PBT_APMQUERYSTANDBYFAILED:
-                    Debug.WriteLine("PBT_APMQUERYSTANDBYFAILED");
-                    break;
-
-                case API.PBT_APMSUSPEND:
-                    Debug.WriteLine("PBT_APMSUSPEND");
-                    break;
-
-                case API.PBT_APMSTANDBY:
-                    Debug.WriteLine("PBT_APMSTANDBY");
-                    break;
-
-                case API.PBT_APMRESUMECRITICAL:
-                    Debug.WriteLine("PBT_APMRESUMECRITICAL");
-                    break;
-
-                case API.PBT_APMRESUMESUSPEND:
-                    Debug.WriteLine("PBT_APMRESUMESUSPEND");
-                    break;
-
-                case API.PBT_APMRESUMESTANDBY:
-                    Debug.WriteLine("PBT_APMRESUMESTANDBY");
-                    break;
-
-                case API.PBT_APMBATTERYLOW:
-                    Debug.WriteLine("PBT_APMBATTERYLOW");
-                    break;
-
-                case API.PBT_APMPOWERSTATUSCHANGE:
-                    Debug.WriteLine("PBT_APMPOWERSTATUSCHANGE");
-                    break;
-
-                case API.PBT_APMOEMEVENT:
-                    Debug.WriteLine("PBT_APMOEMEVENT");
-                    break;
-
-                case API.PBT_APMRESUMEAUTOMATIC:
-                    Debug.WriteLine("PBT_APMRESUMEAUTOMATIC");
-                    break;
-            }
+            Log.Write(change == API.GIDC_ARRIVAL ? "Keyboard connected" : "Keyboard disconnected");
+            registry.Refresh();
+            watcher.InvalidateCurrentDevice();
+            BeginInvoke(new Action(RefreshMappingsFormIfOpen));
         }
 
-        private void ProcessInputMessage(Message message)
+        private void OnSystemLayoutChangeRequested(uint hkl)
         {
-            RAWINPUTHEADER header;
-            uint result = API.GetRawInputData(message.LParam, API.RID_HEADER, out header);
-            Debug.Assert(result != uint.MaxValue);
-            if (result == uint.MaxValue)
-            {
-                throw Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error());
-            }
-
-            if (header.hDevice != hCurrentDevice)
-            {
-                CurrentDeviceChanged(header.hDevice);
-            }
+            // Runs on the message loop rather than inside the hook: the broadcast is far too slow
+            // to sit on the keystroke path.
+            BeginInvoke(new Action(() => LayoutSwitcher.ApplyToSystem(hkl)));
         }
 
-        private void CurrentDeviceChanged(IntPtr currentDevice)
+        private void OnUnknownDeviceUsed(KeyboardDevice device)
         {
-            Layout layout;
-
-            if (!languageMappings.TryGetValue(currentDevice, out layout))
+            if (!config.PromptForUnknownDevices || promptOpen || !promptedThisSession.Add(device.StableId))
             {
-                layout = ShowGetLayoutForDeviceDialog(currentDevice);
+                return;
+            }
 
-                if (layout == null)
+            // Never opened from the hook callback directly: a modal dialog there would block input.
+            BeginInvoke(new Action(() => PromptForLayout(device)));
+        }
+
+        #endregion
+
+        #region Configuration
+
+        private void PromptForLayout(KeyboardDevice device)
+        {
+            if (promptOpen)
+            {
+                return;
+            }
+
+            promptOpen = true;
+            watcher.Paused = true;
+            try
+            {
+                IReadOnlyList<KeyboardLayout> layouts = LayoutCatalog.GetInstalledLayouts();
+                if (layouts.Count == 0)
                 {
                     return;
                 }
+
+                using var dialog = new LayoutSelectionDialog(device.Description, layouts, null);
+                DialogResult result = dialog.ShowDialog(this);
+
+                if (result != DialogResult.OK && !dialog.Ignored)
+                {
+                    return;
+                }
+
+                var mapping = new DeviceMapping
+                {
+                    StableId = device.StableId,
+                    HardwareId = device.HardwareId,
+                    Name = device.Description,
+                    Ignored = dialog.Ignored
+                };
+
+                if (dialog.SelectedLayout != null)
+                {
+                    mapping.Hkl = dialog.SelectedLayout.ToHexString();
+                    mapping.LayoutName = dialog.SelectedLayout.Name;
+                }
+
+                config.Devices.RemoveAll(existing => string.Equals(existing.StableId, device.StableId, StringComparison.OrdinalIgnoreCase));
+                config.Devices.Add(mapping);
+                SaveConfig();
+
+                if (dialog.SelectedLayout != null)
+                {
+                    LayoutSwitcher.ApplyToForeground(API.GetForegroundWindow(), dialog.SelectedLayout.Hkl);
+                    LayoutSwitcher.ApplyToSystem(dialog.SelectedLayout.Hkl);
+                }
             }
-
-            SetCurrentLayout(layout.Hkl);
-
-            if (!SetDefaultLayout(layout.Hkl))
+            finally
             {
-                layout = ShowGetLayoutForDeviceDialog(currentDevice);
-                SetCurrentLayout(layout.Hkl);
-
-                Debug.Assert(SetDefaultLayout(layout.Hkl));
+                promptOpen = false;
+                watcher.Paused = false;
+                watcher.InvalidateCurrentDevice();
             }
-
-            hCurrentDevice = currentDevice;
         }
 
-        private Layout ShowGetLayoutForDeviceDialog(IntPtr currentDevice)
+        /// <summary>Persists immediately, so a crash or a hard shutdown cannot lose the mappings.</summary>
+        private void SaveConfig()
         {
-            Layout layout;
-            selectingLayout = true;
-            layoutSelectionDialog.ShowDialog();
-            selectingLayout = false;
-            layout = layoutSelectionDialog.Layout;
-            if (layout != null)
+            watcher.UpdateConfig(config);
+            if (!ConfigStore.Save(config))
             {
-                languageMappings[currentDevice] = layout;
+                MessageBox.Show("Could not save the configuration to " + ConfigStore.FilePath,
+                    "RightKeyboard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            return layout;
         }
 
-        private void SetCurrentLayout(IntPtr layout)
+        private void ApplyHookSetting()
         {
-            if (layout != currentLayoutHkl && layout != IntPtr.Zero)
+            if (config.FixFirstKeystroke)
             {
-                currentLayoutHkl = layout;
-                uint recipients = API.BSM_APPLICATIONS;
-                API.BroadcastSystemMessage(API.BSF_POSTMESSAGE, ref recipients, API.WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, layout);
+                hook ??= new LowLevelKeyboardHook(watcher.OnKey);
+                if (!hook.Install())
+                {
+                    config.FixFirstKeystroke = false;
+                    fixFirstKeystrokeItem.Checked = false;
+                    MessageBox.Show(
+                        "RightKeyboard could not install the keyboard hook, so the first keystroke after switching keyboards will still use the previous layout.",
+                        "RightKeyboard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            else
+            {
+                hook?.Uninstall();
+            }
+
+            watcher.InvalidateCurrentDevice();
+        }
+
+        #endregion
+
+        #region Tray menu
+
+        private void BuildTrayMenu()
+        {
+            var keyboardsItem = new ToolStripMenuItem("&Keyboards...", null, (sender, args) => ShowMappingsForm())
+            {
+                Font = new Font(trayMenu.Font, FontStyle.Bold)
+            };
+
+            fixFirstKeystrokeItem = new ToolStripMenuItem("Fix &first keystroke", null, (sender, args) =>
+            {
+                config.FixFirstKeystroke = !config.FixFirstKeystroke;
+                fixFirstKeystrokeItem.Checked = config.FixFirstKeystroke;
+                ApplyHookSetting();
+                SaveConfig();
+            })
+            {
+                Checked = config.FixFirstKeystroke,
+                ToolTipText = "Intercept the keystroke that triggers a layout change and replay it once the new layout is active."
+            };
+
+            promptItem = new ToolStripMenuItem("&Ask about new keyboards", null, (sender, args) =>
+            {
+                config.PromptForUnknownDevices = !config.PromptForUnknownDevices;
+                promptItem.Checked = config.PromptForUnknownDevices;
+                SaveConfig();
+            })
+            {
+                Checked = config.PromptForUnknownDevices
+            };
+
+            autostartItem = new ToolStripMenuItem("&Start with Windows", null, (sender, args) =>
+            {
+                Autostart.SetEnabled(!Autostart.IsEnabled);
+                autostartItem.Checked = Autostart.IsEnabled;
+            })
+            {
+                Checked = Autostart.IsEnabled
+            };
+
+            loggingItem = new ToolStripMenuItem("Enable &logging", null, (sender, args) =>
+            {
+                config.LoggingEnabled = !config.LoggingEnabled;
+                loggingItem.Checked = config.LoggingEnabled;
+                Log.Enabled = config.LoggingEnabled;
+                SaveConfig();
+            })
+            {
+                Checked = config.LoggingEnabled
+            };
+
+            trayMenu.Items.AddRange(new ToolStripItem[]
+            {
+                keyboardsItem,
+                new ToolStripSeparator(),
+                fixFirstKeystrokeItem,
+                promptItem,
+                autostartItem,
+                loggingItem,
+                new ToolStripMenuItem("&Open config folder", null, (sender, args) => OpenConfigFolder()),
+                new ToolStripSeparator(),
+                new ToolStripMenuItem("&Reset configuration", null, (sender, args) => ResetConfiguration()),
+                new ToolStripMenuItem("E&xit", null, (sender, args) => Close())
+            });
+
+            trayIcon.Icon = LoadTrayIcon();
+            trayIcon.Text = "RightKeyboard";
+            trayIcon.ContextMenuStrip = trayMenu;
+            trayIcon.Visible = true;
+            trayIcon.DoubleClick += (sender, args) => ShowMappingsForm();
+        }
+
+        private static Icon LoadTrayIcon()
+        {
+            try
+            {
+                return Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+            }
+            catch (Exception)
+            {
+                return SystemIcons.Application;
             }
         }
 
-        private bool SetDefaultLayout(IntPtr hkl)
+        private void ShowMappingsForm()
         {
-            bool ok = API.SystemParametersInfo(API.SPI_SETDEFAULTINPUTLANG, 0, new[] { hkl }, API.SPIF_SENDCHANGE);
-            uint er = API.GetLastError();
-            return ok;
+            if (mappingsForm != null && !mappingsForm.IsDisposed)
+            {
+                mappingsForm.Activate();
+                return;
+            }
+
+            mappingsForm = new MappingsForm(config, registry, SaveConfig);
+            mappingsForm.FormClosed += (sender, args) => mappingsForm = null;
+            mappingsForm.Show();
         }
 
-        private void exitToolStripMenuItem_Click(object sender, EventArgs e)
+        private void RefreshMappingsFormIfOpen()
         {
-            Close();
+            if (mappingsForm is { IsDisposed: false, Visible: true })
+            {
+                mappingsForm.Reload();
+            }
         }
 
-        private void resetConfigurationToolStripMenuItem_Click(object sender, EventArgs e)
+        private void OpenConfigFolder()
         {
-            languageMappings.Clear();
-            SaveConfiguration();
+            try
+            {
+                System.IO.Directory.CreateDirectory(ConfigStore.DirectoryPath);
+                Process.Start(new ProcessStartInfo(ConfigStore.DirectoryPath) { UseShellExecute = true });
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(error.Message, "RightKeyboard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
+
+        private void ResetConfiguration()
+        {
+            if (MessageBox.Show("Forget every keyboard and its layout?", "RightKeyboard",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            config.Devices.Clear();
+            promptedThisSession.Clear();
+            SaveConfig();
+            watcher.InvalidateCurrentDevice();
+            RefreshMappingsFormIfOpen();
+        }
+
+        #endregion
     }
 }

@@ -1,190 +1,394 @@
 using System;
 using System.Runtime.InteropServices;
-using System.Diagnostics;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
-namespace RightKeyboard.Win32 {
-	/// <summary>
-	/// Exposes the Win32 API functions
-	/// </summary>
-	public static class API {
-		#region Constants
-		public const uint RIDEV_REMOVE = 0x00000001;
-		public const uint RIDEV_EXCLUDE = 0x00000010;
-		public const uint RIDEV_PAGEONLY = 0x00000020;
-		public const uint RIDEV_NOLEGACY = 0x00000030;
-		public const uint RIDEV_INPUTSINK = 0x00000100;
-		public const uint RIDEV_CAPTUREMOUSE = 0x00000200;  // effective when mouse nolegacy is specified, otherwise it would be an error
-		public const uint RIDEV_NOHOTKEYS = 0x00000200;  // effective for keyboard.
-		public const uint RIDEV_APPKEYS = 0x00000400;  // effective for keyboard.
+namespace RightKeyboard.Win32
+{
+    /// <summary>
+    /// Exposes the Win32 API functions used by RightKeyboard.
+    /// </summary>
+    public static class API
+    {
+        #region Raw input
 
-		public const int WM_INPUT = 0x00FF;
+        public const uint RIDEV_REMOVE = 0x00000001;
+        public const uint RIDEV_INPUTSINK = 0x00000100;
+        public const uint RIDEV_DEVNOTIFY = 0x00002000;
 
-		public const int RID_INPUT = 0x10000003;
-		public const int RID_HEADER = 0x10000005;
+        public const int WM_INPUT_DEVICE_CHANGE = 0x00FE;
+        public const int WM_INPUT = 0x00FF;
 
-		public const int WM_POWERBROADCAST = 0x0218;
+        public const int GIDC_ARRIVAL = 1;
+        public const int GIDC_REMOVAL = 2;
 
-		public const int PBT_APMQUERYSUSPEND = 0x0000;
-		public const int PBT_APMQUERYSTANDBY = 0x0001;
-		public const int PBT_APMQUERYSUSPENDFAILED = 0x0002;
-		public const int PBT_APMQUERYSTANDBYFAILED = 0x0003;
-		public const int PBT_APMSUSPEND = 0x0004;
-		public const int PBT_APMSTANDBY = 0x0005;
-		public const int PBT_APMRESUMECRITICAL = 0x0006;
-		public const int PBT_APMRESUMESUSPEND = 0x0007;
-		public const int PBT_APMRESUMESTANDBY = 0x0008;
-		public const int PBTF_APMRESUMEFROMFAILURE = 0x00000001;
-		public const int PBT_APMBATTERYLOW = 0x0009;
-		public const int PBT_APMPOWERSTATUSCHANGE = 0x000A;
-		public const int PBT_APMOEMEVENT = 0x000B;
-		public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
-		#endregion
+        public const int RID_INPUT = 0x10000003;
+        public const int RID_HEADER = 0x10000005;
 
-		[DllImport("user32.dll", SetLastError = true)]
-		private static extern bool RegisterRawInputDevices(
-			[MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] RAWINPUTDEVICE[] pRawInputDevices,
-			int uiNumDevices,
-			int cbSize
-		);
+        public const int RIM_TYPEKEYBOARD = 1;
 
-		public static bool RegisterRawInputDevices(params RAWINPUTDEVICE[] rawInputDevices) {
-			return RegisterRawInputDevices(
-				rawInputDevices,
-				rawInputDevices.Length,
-				Marshal.SizeOf(typeof(RAWINPUTDEVICE))
-			);
-		}
+        public const uint RIDI_DEVICENAME = 0x20000007;
 
-		[StructLayout(LayoutKind.Sequential)]
-		public struct RAWINPUTDEVICELIST {
-			public IntPtr hDevice;
-			public int dwType;
-		}
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterRawInputDevices(
+            [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] RAWINPUTDEVICE[] pRawInputDevices,
+            int uiNumDevices,
+            int cbSize);
 
-		[DllImport("user32.dll")]
-		private static extern int GetRawInputDeviceList([Out] RAWINPUTDEVICELIST[] pRawInputDeviceList, ref uint puiNumDevices, int cbSize);
+        public static bool RegisterRawInputDevices(params RAWINPUTDEVICE[] rawInputDevices)
+        {
+            return RegisterRawInputDevices(rawInputDevices, rawInputDevices.Length, Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        }
 
-		public static RAWINPUTDEVICELIST[] GetRawInputDeviceList() {
-			uint nDevices = 0;
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RAWINPUTDEVICELIST
+        {
+            public IntPtr hDevice;
+            public int dwType;
+        }
 
-			int res = GetRawInputDeviceList(null, ref nDevices, Marshal.SizeOf(typeof(RAWINPUTDEVICELIST)));
-			Debug.Assert(res == 0);
-
-			RAWINPUTDEVICELIST[] deviceList = new RAWINPUTDEVICELIST[nDevices];
-
-			uint size = nDevices * (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICELIST));
-			res = GetRawInputDeviceList(deviceList, ref size, Marshal.SizeOf(typeof(RAWINPUTDEVICELIST)));
-			Debug.Assert(res == nDevices);
-			return deviceList;
-		}
-
-		public const int RIM_TYPEKEYBOARD = 1;
-
-		[DllImport("user32.dll")]
-		private static extern int GetRawInputDeviceInfo(IntPtr deviceHandle, uint command, [Out] StringBuilder data, ref uint dataSize);
-
-		public static string GetRawInputDeviceName(IntPtr deviceHandle) {
-			uint dataSize = 0;
-			int res = GetRawInputDeviceInfo(deviceHandle, RIDI_DEVICENAME, null, ref dataSize);
-			Debug.Assert(res == 0);
-			Debug.Assert(dataSize > 0);
-
-			StringBuilder buffer = new StringBuilder((int)dataSize);
-			res = GetRawInputDeviceInfo(deviceHandle, RIDI_DEVICENAME, buffer, ref dataSize);
-			Debug.Assert(res > 0);
-
-			return buffer.ToString();
-		}
-
-		public const uint RIDI_PREPARSEDDATA = 0x20000005;
-		public const uint RIDI_DEVICENAME = 0x20000007;
-		public const uint RIDI_DEVICEINFO = 0x2000000b;
-
-		[DllImport("user32.dll", SetLastError = false)]
-		private static extern uint GetRawInputData(
-			IntPtr hRawInput,
-			uint uiCommand,
-			IntPtr pData,
-			ref int pcbSize,
-			int cbSizeHeader
-		);
-
-		public static uint GetRawInputData(IntPtr hRawInput, uint uiCommand, out RAWINPUTHEADER data) {
-			int size = Marshal.SizeOf(typeof(RAWINPUTHEADER));
-			IntPtr buffer = Marshal.AllocHGlobal(size);
-			try {
-				uint result = GetRawInputData(
-					hRawInput,
-					uiCommand,
-					buffer,
-					ref size,
-					size
-				);
-
-				data = new RAWINPUTHEADER();
-				Marshal.PtrToStructure(buffer, data);
-				return result;
-			}
-			finally {
-				Marshal.FreeHGlobal(buffer);
-			}
-		}
-
-		public const uint BSM_ALLCOMPONENTS = 0x00000000;
-		public const uint BSM_VXDS = 0x00000001;
-		public const uint BSM_NETDRIVER = 0x00000002;
-		public const uint BSM_INSTALLABLEDRIVERS = 0x00000004;
-		public const uint BSM_APPLICATIONS = 0x00000008;
-		public const uint BSM_ALLDESKTOPS = 0x00000010;
-
-		public const uint BSF_QUERY = 0x00000001;
-		public const uint BSF_IGNORECURRENTTASK = 0x00000002;
-		public const uint BSF_FLUSHDISK = 0x00000004;
-		public const uint BSF_NOHANG = 0x00000008;
-		public const uint BSF_POSTMESSAGE = 0x00000010;
-		public const uint BSF_FORCEIFHUNG = 0x00000020;
-		public const uint BSF_NOTIMEOUTIFNOTHUNG = 0x00000040;
-		public const uint BSF_ALLOWSFW = 0x00000080;
-		public const uint BSF_SENDNOTIFYMESSAGE = 0x00000100;
-		public const uint BSF_RETURNHDESK = 0x00000200;
-		public const uint BSF_LUID = 0x00000400;
-
-		public const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
-
-		[DllImport("user32", SetLastError = true)]
-		public static extern int BroadcastSystemMessage(uint dwFlags, ref uint lpdwRecipients, uint uiMessage, IntPtr wParam, IntPtr lParam);
-        
         [DllImport("user32.dll")]
-		private static extern uint GetKeyboardLayoutList(int nBuff, IntPtr[] lpList);
+        private static extern int GetRawInputDeviceList([Out] RAWINPUTDEVICELIST[] pRawInputDeviceList, ref uint puiNumDevices, int cbSize);
 
-		public static IntPtr[] GetKeyboardLayoutList() {
-			int count = (int)GetKeyboardLayoutList(0, null);
-			Debug.Assert(count > 0);
+        public static RAWINPUTDEVICELIST[] GetRawInputDeviceList()
+        {
+            int entrySize = Marshal.SizeOf(typeof(RAWINPUTDEVICELIST));
+            uint count = 0;
+            if (GetRawInputDeviceList(null, ref count, entrySize) != 0 || count == 0)
+            {
+                return Array.Empty<RAWINPUTDEVICELIST>();
+            }
 
-			IntPtr[] localeHandles = new IntPtr[count];
-			int realCount = (int)GetKeyboardLayoutList(count, localeHandles);
-			Debug.Assert(realCount == count);
-            
-			return localeHandles;
-		}
+            var deviceList = new RAWINPUTDEVICELIST[count];
+            int written = GetRawInputDeviceList(deviceList, ref count, entrySize);
+            if (written < 0)
+            {
+                return Array.Empty<RAWINPUTDEVICELIST>();
+            }
+            if (written < deviceList.Length)
+            {
+                Array.Resize(ref deviceList, written);
+            }
+            return deviceList;
+        }
 
-		public const int SPI_SETDEFAULTINPUTLANG = 90;
-		public const int SPIF_SENDCHANGE = 2;
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetRawInputDeviceInfo(IntPtr deviceHandle, uint command, [Out] StringBuilder data, ref uint dataSize);
 
-		[DllImport("user32.dll", SetLastError = true)]
-		private static extern IntPtr LoadKeyboardLayout([MarshalAs(UnmanagedType.LPTStr)] string pwszKLID, uint flags);
+        /// <summary>
+        /// Returns the device interface path of a raw input device, or null if it cannot be read.
+        /// </summary>
+        public static string GetRawInputDeviceName(IntPtr deviceHandle)
+        {
+            uint dataSize = 0;
+            if (GetRawInputDeviceInfo(deviceHandle, RIDI_DEVICENAME, null, ref dataSize) != 0 || dataSize == 0)
+            {
+                return null;
+            }
 
-		public static IntPtr LoadKeyboardLayout(ushort layout, uint flags) {
-			return LoadKeyboardLayout(string.Format("{0:X04}{0:X04}", layout), flags);
-		}
+            var buffer = new StringBuilder((int)dataSize + 1);
+            return GetRawInputDeviceInfo(deviceHandle, RIDI_DEVICENAME, buffer, ref dataSize) > 0 ? buffer.ToString() : null;
+        }
 
-        [DllImport("kernel32.dll")]
-        public static extern uint GetLastError();
+        [DllImport("user32.dll", SetLastError = false)]
+        private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref int pcbSize, int cbSizeHeader);
 
+        /// <summary>
+        /// Reads the header of a raw input message. Returns false if the data is no longer available.
+        /// </summary>
+        public static bool TryGetRawInputHeader(IntPtr hRawInput, out RAWINPUTHEADER header)
+        {
+            int size = Marshal.SizeOf(typeof(RAWINPUTHEADER));
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                uint result = GetRawInputData(hRawInput, RID_HEADER, buffer, ref size, size);
+                if (result == uint.MaxValue || result == 0)
+                {
+                    header = default;
+                    return false;
+                }
+                header = Marshal.PtrToStructure<RAWINPUTHEADER>(buffer);
+                return true;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        #endregion
+
+        #region HID device strings
+
+        private const uint GENERIC_NONE = 0;
+        private const uint FILE_SHARE_READ_WRITE = 0x00000003;
+        private const uint OPEN_EXISTING = 3;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFile(
+            string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+        [DllImport("hid.dll", CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool HidD_GetProductString(SafeFileHandle device, [Out] StringBuilder buffer, int bufferLength);
+
+        [DllImport("hid.dll", CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool HidD_GetManufacturerString(SafeFileHandle device, [Out] StringBuilder buffer, int bufferLength);
+
+        /// <summary>
+        /// Reads the USB product and manufacturer strings straight from the device. The registry only
+        /// has the generic class name ("HID Keyboard Device"), which cannot tell two keyboards apart.
+        /// Opened with no access rights, which is the documented way to query HID metadata without
+        /// interfering with the device.
+        /// </summary>
+        public static string GetHidProductName(string devicePath)
+        {
+            if (string.IsNullOrEmpty(devicePath))
+            {
+                return null;
+            }
+
+            try
+            {
+                using SafeFileHandle device = CreateFile(
+                    devicePath, GENERIC_NONE, FILE_SHARE_READ_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+                if (device.IsInvalid)
+                {
+                    return null;
+                }
+
+                var buffer = new StringBuilder(256);
+                string product = HidD_GetProductString(device, buffer, buffer.Capacity * 2) ? buffer.ToString().Trim() : null;
+
+                buffer.Clear();
+                string manufacturer = HidD_GetManufacturerString(device, buffer, buffer.Capacity * 2) ? buffer.ToString().Trim() : null;
+
+                if (string.IsNullOrWhiteSpace(product))
+                {
+                    return null;
+                }
+                return string.IsNullOrWhiteSpace(manufacturer) || product.StartsWith(manufacturer, StringComparison.OrdinalIgnoreCase)
+                    ? product
+                    : manufacturer + " " + product;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        #endregion
+
+        #region Keyboard layouts
+
+        public const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
+
+        public const int SPI_SETDEFAULTINPUTLANG = 90;
+        public const int SPIF_SENDCHANGE = 2;
+
+        public const uint KLF_ACTIVATE = 0x00000001;
+
+        [DllImport("user32.dll")]
+        private static extern uint GetKeyboardLayoutList(int nBuff, [Out] IntPtr[] lpList);
+
+        public static IntPtr[] GetKeyboardLayoutList()
+        {
+            int count = (int)GetKeyboardLayoutList(0, null);
+            if (count <= 0)
+            {
+                return Array.Empty<IntPtr>();
+            }
+
+            var handles = new IntPtr[count];
+            int written = (int)GetKeyboardLayoutList(count, handles);
+            if (written < count)
+            {
+                Array.Resize(ref handles, Math.Max(written, 0));
+            }
+            return handles;
+        }
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr LoadKeyboardLayout(string pwszKLID, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetKeyboardLayout(uint idThread);
 
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr[] pvParam, uint fWinIni);
-	}
+
+        public const uint BSM_APPLICATIONS = 0x00000008;
+        public const uint BSF_POSTMESSAGE = 0x00000010;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern int BroadcastSystemMessage(uint dwFlags, ref uint lpdwRecipients, uint uiMessage, IntPtr wParam, IntPtr lParam);
+
+        #endregion
+
+        #region Windows and messages
+
+        public const uint PM_REMOVE = 0x0001;
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public int ptX;
+            public int ptY;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        /// <summary>
+        /// Whether synthesized input stands a chance of reaching this window. SendInput is silently
+        /// dropped by UIPI when the target runs at a higher integrity level, and a process we cannot
+        /// even open for a limited query is exactly that case.
+        /// </summary>
+        public static bool CanInjectInto(uint processId)
+        {
+            if (processId == 0)
+            {
+                return false;
+            }
+
+            IntPtr process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (process == IntPtr.Zero)
+            {
+                return false;
+            }
+            CloseHandle(process);
+            return true;
+        }
+
+        #endregion
+
+        #region Low level keyboard hook
+
+        public const int WH_KEYBOARD_LL = 13;
+        public const int HC_ACTION = 0;
+
+        public const int WM_KEYDOWN = 0x0100;
+        public const int WM_KEYUP = 0x0101;
+        public const int WM_SYSKEYDOWN = 0x0104;
+        public const int WM_SYSKEYUP = 0x0105;
+
+        public const uint LLKHF_EXTENDED = 0x01;
+        public const uint LLKHF_INJECTED = 0x10;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public UIntPtr dwExtraInfo;
+        }
+
+        public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        #endregion
+
+        #region Synthesized input
+
+        public const uint INPUT_KEYBOARD = 1;
+
+        public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
+        public const uint KEYEVENTF_KEYUP = 0x0002;
+        public const uint KEYEVENTF_SCANCODE = 0x0008;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct HARDWAREINPUT
+        {
+            public uint uMsg;
+            public ushort wParamL;
+            public ushort wParamH;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        public struct INPUTUNION
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public HARDWAREINPUT hi;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct INPUT
+        {
+            public uint type;
+            public INPUTUNION u;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern uint SendInput(uint nInputs, [MarshalAs(UnmanagedType.LPArray)] INPUT[] pInputs, int cbSize);
+
+        #endregion
+    }
 }
