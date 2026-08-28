@@ -111,6 +111,12 @@ namespace RightKeyboard.Input
 
             rawInputSequence++;
 
+            if (config.VerboseLogging)
+            {
+                Log.Write("    raw input #" + rawInputSequence + " device=0x" + header.hDevice.ToInt64().ToString("X")
+                          + (arbitrating ? "  <-- while holding a key" : string.Empty));
+            }
+
             bool deviceChanged = header.hDevice != currentDeviceHandle;
             if (deviceChanged)
             {
@@ -198,6 +204,10 @@ namespace RightKeyboard.Input
             // Mid-burst typing. The user's hands have not left the keyboard, so it cannot have changed.
             if (gapMs < (uint)config.ArbitrationIdleMs)
             {
+                if (config.VerboseLogging)
+                {
+                    Log.Write("Passing key sc=" + key.scanCode + " through, only " + gapMs + " ms since the last one");
+                }
                 return false;
             }
 
@@ -210,6 +220,7 @@ namespace RightKeyboard.Input
             arbitrating = true;
             arbitrationClock.Restart();
             pendingKeys.Add(new PendingKey { Key = key, IsKeyDown = true });
+            Log.Write("Holding key sc=" + key.scanCode + " after a " + gapMs + " ms gap, waiting to be told which keyboard");
             ArbitrationStarted?.Invoke();
             return true;
         }

@@ -47,6 +47,9 @@ namespace RightKeyboard.Config
 
         public bool LoggingEnabled { get; set; }
 
+        /// <summary>Logs every keystroke and every raw input arrival. Noisy; for diagnosing timing only.</summary>
+        public bool VerboseLogging { get; set; }
+
         public List<DeviceMapping> Devices { get; set; } = new List<DeviceMapping>();
 
         /// <summary>
