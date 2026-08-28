@@ -31,10 +31,12 @@ namespace RightKeyboard
         private LowLevelKeyboardHook hook;
         private MappingsForm mappingsForm;
         private bool promptOpen;
+        private readonly bool isFirstRun;
         private readonly HashSet<string> promptedThisSession = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public MainForm()
         {
+            isFirstRun = !System.IO.File.Exists(ConfigStore.FilePath);
             config = ConfigStore.Load();
             Log.Enabled = config.LoggingEnabled;
             Log.Write("RightKeyboard starting, config at " + ConfigStore.FilePath);
@@ -83,6 +85,15 @@ namespace RightKeyboard
 
             // Installed only once the window exists: the hook drains raw input from this window queue.
             ApplyHookSetting();
+
+            // The tray icon is the only sign this is running, and Windows 11 files new ones away in
+            // the overflow, so say so once rather than leaving the user hunting for it.
+            if (isFirstRun)
+            {
+                trayIcon.ShowBalloonTip(7000, "RightKeyboard is running",
+                    "Look for the keyboard icon in the notification area, under the arrow next to the clock.",
+                    ToolTipIcon.Info);
+            }
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
@@ -317,7 +328,6 @@ namespace RightKeyboard
                 loggingItem,
                 new ToolStripMenuItem("&Open config folder", null, (sender, args) => OpenConfigFolder()),
                 new ToolStripSeparator(),
-                new ToolStripMenuItem("&Reset configuration", null, (sender, args) => ResetConfiguration()),
                 new ToolStripMenuItem("E&xit", null, (sender, args) => Close())
             });
 
@@ -348,7 +358,7 @@ namespace RightKeyboard
                 return;
             }
 
-            mappingsForm = new MappingsForm(config, registry, SaveConfig);
+            mappingsForm = new MappingsForm(config, registry, SaveConfig, ResetConfiguration);
             mappingsForm.FormClosed += (sender, args) => mappingsForm = null;
             mappingsForm.Show();
         }
@@ -374,10 +384,17 @@ namespace RightKeyboard
             }
         }
 
-        private void ResetConfiguration()
+        /// <summary>
+        /// Reached from the Keyboards window rather than the tray menu: it used to sit one slot above
+        /// Exit, which is a mis-click away from destroying every mapping.
+        /// </summary>
+        public void ResetConfiguration()
         {
-            if (MessageBox.Show("Forget every keyboard and its layout?", "RightKeyboard",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(
+                    "Forget every keyboard and its layout?" + Environment.NewLine + Environment.NewLine
+                    + "The previous configuration is kept as config.backup.json.",
+                    "RightKeyboard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
                 return;
             }

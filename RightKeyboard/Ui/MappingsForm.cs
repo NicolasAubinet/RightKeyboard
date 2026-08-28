@@ -18,17 +18,19 @@ namespace RightKeyboard.Ui
         private readonly AppConfig config;
         private readonly DeviceRegistry registry;
         private readonly Action saveConfig;
+        private readonly Action resetConfig;
 
         private readonly ListView deviceList = new ListView();
         private readonly Button assignButton = new Button();
         private readonly Button renameButton = new Button();
         private readonly Button forgetButton = new Button();
 
-        public MappingsForm(AppConfig config, DeviceRegistry registry, Action saveConfig)
+        public MappingsForm(AppConfig config, DeviceRegistry registry, Action saveConfig, Action resetConfig)
         {
             this.config = config;
             this.registry = registry;
             this.saveConfig = saveConfig;
+            this.resetConfig = resetConfig;
 
             Text = "RightKeyboard - keyboards";
             StartPosition = FormStartPosition.CenterScreen;
@@ -68,6 +70,19 @@ namespace RightKeyboard.Ui
             forgetButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             forgetButton.Click += (sender, args) => ForgetDevice();
 
+            var resetButton = new Button
+            {
+                Text = "Forget all...",
+                Size = new Size(90, 26),
+                Location = new Point(320, 302),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+            };
+            resetButton.Click += (sender, args) =>
+            {
+                resetConfig();
+                Populate();
+            };
+
             var closeButton = new Button
             {
                 Text = "Close",
@@ -77,7 +92,7 @@ namespace RightKeyboard.Ui
                 DialogResult = DialogResult.OK
             };
 
-            Controls.AddRange(new Control[] { deviceList, assignButton, renameButton, forgetButton, closeButton });
+            Controls.AddRange(new Control[] { deviceList, assignButton, renameButton, forgetButton, resetButton, closeButton });
             AcceptButton = closeButton;
 
             Populate();

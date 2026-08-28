@@ -19,6 +19,9 @@ namespace RightKeyboard.Config
 
         public static string FilePath => Path.Combine(DirectoryPath, "config.json");
 
+        /// <summary>Previous generation, kept so a mistaken reset or edit is recoverable.</summary>
+        public static string BackupFilePath => Path.Combine(DirectoryPath, "config.backup.json");
+
         public static AppConfig Load()
         {
             try
@@ -57,7 +60,7 @@ namespace RightKeyboard.Config
 
                 if (File.Exists(FilePath))
                 {
-                    File.Replace(tempPath, FilePath, null);
+                    File.Replace(tempPath, FilePath, BackupFilePath);
                 }
                 else
                 {
