@@ -138,10 +138,16 @@ namespace RightKeyboard
             watcher.ProcessRawInput(rawInputHandle);
 
             // With the hook installed the switch happens there, synchronously, before the key is
-            // delivered. Doing it here as well would only re-apply what is already active.
+            // delivered. Doing it here as well would only re-apply what is already active. Detecting
+            // an unmapped keyboard still has to happen here, because the hook never sees keystrokes
+            // that a steno or macro engine has already swallowed.
             if (hook == null || !hook.IsInstalled)
             {
                 watcher.ApplyLayoutForCurrentDevice();
+            }
+            else
+            {
+                watcher.NotifyIfCurrentDeviceUnmapped();
             }
         }
 

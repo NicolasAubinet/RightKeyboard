@@ -55,7 +55,10 @@ namespace RightKeyboard.Input
             public bool IsKeyDown;
         }
 
-        /// <summary>Raised when an unmapped keyboard is used. Never raised from the hook callback.</summary>
+        /// <summary>
+        /// Raised when an unmapped keyboard is used. Can fire from inside the hook callback, so
+        /// handlers must defer any UI to the message loop rather than showing it synchronously.
+        /// </summary>
         public event Action<KeyboardDevice> UnknownDeviceUsed;
 
         /// <summary>Raised when the watcher wants the slow, system wide switch done off the keystroke path.</summary>
@@ -370,6 +373,21 @@ namespace RightKeyboard.Input
             LayoutSwitcher.ApplyToForeground(API.GetForegroundWindow(), target.Hkl);
             LayoutSwitcher.ApplyToSystem(target.Hkl);
             Log.Write("Applied " + target.Name + " for " + device.Description);
+        }
+
+        /// <summary>
+        /// Reports an unmapped keyboard from the raw input path. Raw input sees every keyboard, even
+        /// one whose keystrokes another program swallows before the hook chain reaches us, so relying
+        /// on the hook alone means a captured keyboard is never offered a layout.
+        /// </summary>
+        public void NotifyIfCurrentDeviceUnmapped()
+        {
+            KeyboardDevice device = currentDevice;
+            if (device == null || !deviceChangePending || GetLayoutFor(device) != null)
+            {
+                return;
+            }
+            UnknownDeviceUsed?.Invoke(device);
         }
 
         /// <summary>Resolves the layout mapped to a keyboard, or null when it has none.</summary>
