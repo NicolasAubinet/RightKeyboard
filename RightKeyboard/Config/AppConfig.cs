@@ -33,14 +33,12 @@ namespace RightKeyboard.Config
     {
         public int Version { get; set; } = 2;
 
-        /// <summary>Install the low level keyboard hook so the first keystroke uses the new layout.</summary>
-        public bool FixFirstKeystroke { get; set; } = true;
-
         /// <summary>
-        /// A keystroke this long after the previous one may come from a different keyboard, so it is
-        /// held back until the device is known. Faster typing than this is passed straight through.
+        /// Install the low level keyboard hook. It is a second chance rather than the main mechanism:
+        /// the layout is switched from the raw input path, and the hook only catches a keystroke that
+        /// arrives before that switch has landed.
         /// </summary>
-        public int ArbitrationIdleMs { get; set; } = 250;
+        public bool FixFirstKeystroke { get; set; } = true;
 
         /// <summary>Ask which layout to use when an unmapped keyboard is typed on.</summary>
         public bool PromptForUnknownDevices { get; set; } = true;

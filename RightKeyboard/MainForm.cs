@@ -28,8 +28,6 @@ namespace RightKeyboard
         private ToolStripMenuItem autostartItem;
         private ToolStripMenuItem loggingItem;
 
-        private readonly Timer arbitrationTimeout = new Timer();
-
         private LowLevelKeyboardHook hook;
         private MappingsForm mappingsForm;
         private bool promptOpen;
@@ -48,20 +46,6 @@ namespace RightKeyboard
             watcher.UnknownDeviceUsed += OnUnknownDeviceUsed;
             watcher.SystemLayoutChangeRequested += OnSystemLayoutChangeRequested;
 
-            // Backstop only. A held keystroke is normally released the moment the raw input naming
-            // the keyboard reaches the message loop, not when this fires.
-            arbitrationTimeout.Interval = KeyboardWatcher.MaxArbitrationMs;
-            arbitrationTimeout.Tick += (sender, args) =>
-            {
-                arbitrationTimeout.Stop();
-                watcher.CompleteArbitration(true);
-            };
-            watcher.ArbitrationStarted += () =>
-            {
-                arbitrationTimeout.Stop();
-                arbitrationTimeout.Start();
-            };
-            watcher.ArbitrationFinished += () => arbitrationTimeout.Stop();
 
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             ShowInTaskbar = false;
@@ -149,20 +133,10 @@ namespace RightKeyboard
                 return;
             }
 
+            // ProcessRawInput switches the layout itself, as early as it possibly can: the keystroke
+            // that produced this message is already queued to the application, and beating it to the
+            // front of that queue is the whole game.
             watcher.ProcessRawInput(rawInputHandle);
-
-            // With the hook installed the switch happens there, synchronously, before the key is
-            // delivered. Doing it here as well would only re-apply what is already active. Detecting
-            // an unmapped keyboard still has to happen here, because the hook never sees keystrokes
-            // that a steno or macro engine has already swallowed.
-            if (hook == null || !hook.IsInstalled)
-            {
-                watcher.ApplyLayoutForCurrentDevice();
-            }
-            else
-            {
-                watcher.NotifyIfCurrentDeviceUnmapped();
-            }
         }
 
         private void OnDeviceChange(int change)
