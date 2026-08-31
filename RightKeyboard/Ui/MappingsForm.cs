@@ -112,6 +112,7 @@ namespace RightKeyboard.Ui
             public string HardwareId;
             public string Name;
             public bool Connected;
+            public string Status;
             public DeviceMapping Mapping;
         }
 
@@ -129,9 +130,23 @@ namespace RightKeyboard.Ui
                     HardwareId = device.HardwareId,
                     Name = device.Description,
                     Connected = true,
+                    Status = "Connected",
                     Mapping = config.Find(device.StableId, device.HardwareId)
                 };
             }
+
+            // Always listed: there is no plugging it in to make it appear, and it is the only place
+            // a steno keyboard - which types through its engine rather than as itself - can be given
+            // a layout.
+            rows[KeyboardDevice.InjectedStableId] = new Row
+            {
+                StableId = KeyboardDevice.Injected.StableId,
+                HardwareId = KeyboardDevice.Injected.HardwareId,
+                Name = KeyboardDevice.Injected.Description,
+                Connected = true,
+                Status = "Always",
+                Mapping = config.Find(KeyboardDevice.Injected.StableId, KeyboardDevice.Injected.HardwareId)
+            };
 
             foreach (DeviceMapping mapping in config.Devices)
             {
@@ -145,6 +160,7 @@ namespace RightKeyboard.Ui
                     HardwareId = mapping.HardwareId,
                     Name = mapping.Name,
                     Connected = false,
+                    Status = "Remembered",
                     Mapping = mapping
                 };
             }
@@ -161,7 +177,7 @@ namespace RightKeyboard.Ui
                 {
                     row.Mapping?.Name ?? row.Name,
                     layoutText,
-                    row.Connected ? "Connected" : "Remembered",
+                    row.Status,
                     row.StableId
                 })
                 {

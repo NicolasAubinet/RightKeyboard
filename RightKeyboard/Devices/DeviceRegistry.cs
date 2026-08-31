@@ -61,12 +61,10 @@ namespace RightKeyboard.Devices
                 }
             }
 
+            // A failure is cached too: resolving costs several registry reads, and this runs on the
+            // keystroke path. The cache is dropped whenever a keyboard arrives or leaves, which is
+            // the only thing that can turn an unresolvable handle into a real device.
             KeyboardDevice device = KeyboardDevice.FromHandle(handle);
-            if (device == null)
-            {
-                return null;
-            }
-
             lock (devicesByHandle)
             {
                 devicesByHandle[handle] = device;
@@ -80,6 +78,7 @@ namespace RightKeyboard.Devices
             lock (devicesByHandle)
             {
                 return devicesByHandle.Values
+                    .Where(device => device != null)
                     .GroupBy(device => device.StableId, StringComparer.OrdinalIgnoreCase)
                     .Select(group => group.First())
                     .OrderBy(device => device.Description, StringComparer.CurrentCultureIgnoreCase)

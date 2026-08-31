@@ -14,6 +14,18 @@ namespace RightKeyboard.Devices
             @"(VID|VEN)_(?<vid>[0-9A-F]{4}).*?(PID|DEV)_(?<pid>[0-9A-F]{4})",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        /// <summary>Identity of the pseudo device below, stored in the configuration like any other.</summary>
+        public const string InjectedStableId = "INJECTED";
+
+        /// <summary>
+        /// Stands in for keystrokes that no physical keyboard produced: raw input reports anything
+        /// sent with SendInput under a null device handle. That is the only shape a steno keyboard
+        /// has on the desktop - the chords leave it over its serial interface and the steno engine
+        /// types out what they decoded to - so the stream needs an identity to hang a layout on.
+        /// </summary>
+        public static readonly KeyboardDevice Injected = new KeyboardDevice(
+            IntPtr.Zero, null, InjectedStableId, null, "Injected keystrokes (steno, macros)");
+
         /// <summary>Raw input handle. Changes on every replug, never persist it.</summary>
         public IntPtr Handle { get; }
 

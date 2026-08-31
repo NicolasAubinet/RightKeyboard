@@ -156,6 +156,13 @@ namespace RightKeyboard
 
         private void OnUnknownDeviceUsed(KeyboardDevice device)
         {
+            // Ignore in the prompt means stop asking, not ask once per session.
+            DeviceMapping known = config.Find(device.StableId, device.HardwareId);
+            if (known != null && known.Ignored)
+            {
+                return;
+            }
+
             if (!config.PromptForUnknownDevices || promptOpen || !promptedThisSession.Add(device.StableId))
             {
                 return;

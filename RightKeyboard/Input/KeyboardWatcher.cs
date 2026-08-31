@@ -29,9 +29,12 @@ namespace RightKeyboard.Input
         private AppConfig config;
         private IntPtr ownerWindow;
 
-        private IntPtr currentDeviceHandle;
+        private string currentDeviceId;
         private KeyboardDevice currentDevice;
         private bool deviceChangePending;
+
+        private int pendingSelfInjections;
+        private int selfInjectionTicks;
 
         private uint cachedInjectablePid;
         private bool cachedInjectable;
@@ -97,19 +100,37 @@ namespace RightKeyboard.Input
                 Log.Write("    raw input type=" + header.dwType + " device=0x" + header.hDevice.ToInt64().ToString("X"));
             }
 
-            // Input we synthesized ourselves is reported with a null device and identifies nothing.
-            if (header.dwType != API.RIM_TYPEKEYBOARD || header.hDevice == IntPtr.Zero)
+            if (header.dwType != API.RIM_TYPEKEYBOARD)
             {
                 return false;
             }
 
-            if (header.hDevice == currentDeviceHandle)
+            KeyboardDevice device;
+            if (header.hDevice == IntPtr.Zero)
+            {
+                // A key we replayed ourselves looks exactly like any other injected keystroke here,
+                // so it is counted out rather than recognized. What remains is a genuine injected
+                // stream, which is how a steno keyboard reaches the desktop.
+                if (ConsumeSelfInjection())
+                {
+                    return false;
+                }
+                device = KeyboardDevice.Injected;
+            }
+            else
+            {
+                device = registry.Resolve(header.hDevice);
+            }
+
+            // Compared by identity rather than by handle: the injected stream has no handle of its
+            // own, and a replugged keyboard gets a new handle without becoming a different keyboard.
+            if (device == null || string.Equals(device.StableId, currentDeviceId, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            currentDeviceHandle = header.hDevice;
-            currentDevice = registry.Resolve(header.hDevice);
+            currentDeviceId = device.StableId;
+            currentDevice = device;
             deviceChangePending = true;
             Log.Write("Active keyboard: " + (currentDevice?.Description ?? "unknown") + " [" + (currentDevice?.StableId ?? "?") + "]");
 
@@ -120,7 +141,7 @@ namespace RightKeyboard.Input
         /// <summary>Forgets the active device so the next keystroke is re-evaluated.</summary>
         public void InvalidateCurrentDevice()
         {
-            currentDeviceHandle = IntPtr.Zero;
+            currentDeviceId = null;
             currentDevice = null;
             deviceChangePending = true;
         }
@@ -256,6 +277,10 @@ namespace RightKeyboard.Input
             }
 
             bool replayed = LowLevelKeyboardHook.Replay(ref key, true);
+            if (replayed)
+            {
+                NoteSelfInjection();
+            }
             Log.Write(string.Format("Switched to {0} before key sc={1}, replayed={2}", target.Name, key.scanCode, replayed));
             return replayed;
         }
@@ -277,6 +302,41 @@ namespace RightKeyboard.Input
             cachedInjectablePid = processId;
             cachedInjectable = API.CanInjectInto(processId);
             return cachedInjectable;
+        }
+
+        #endregion
+
+        #region Self injection
+
+        /// <summary>How long a replay is given to come back round as raw input.</summary>
+        private const int SelfInjectionWindowMs = 500;
+
+        /// <summary>Records a key we replayed, so its own raw input is not read as injected input.</summary>
+        private void NoteSelfInjection()
+        {
+            pendingSelfInjections++;
+            selfInjectionTicks = Environment.TickCount;
+        }
+
+        /// <summary>
+        /// Accounts for one replayed key. Expires, because a replay whose raw input never arrives
+        /// must not go on shadowing real injected keystrokes for the rest of the session.
+        /// </summary>
+        private bool ConsumeSelfInjection()
+        {
+            if (pendingSelfInjections <= 0)
+            {
+                return false;
+            }
+
+            if (unchecked(Environment.TickCount - selfInjectionTicks) > SelfInjectionWindowMs)
+            {
+                pendingSelfInjections = 0;
+                return false;
+            }
+
+            pendingSelfInjections--;
+            return true;
         }
 
         #endregion
