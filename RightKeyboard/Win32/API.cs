@@ -27,6 +27,9 @@ namespace RightKeyboard.Win32
 
         public const int RIM_TYPEKEYBOARD = 1;
 
+        /// <summary>RAWKEYBOARD.Flags: the key went down when clear, came up when set.</summary>
+        public const ushort RI_KEY_BREAK = 0x01;
+
         public const uint RIDI_DEVICENAME = 0x20000007;
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -94,21 +97,33 @@ namespace RightKeyboard.Win32
         private static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref int pcbSize, int cbSizeHeader);
 
         /// <summary>
-        /// Reads the header of a raw input message. Returns false if the data is no longer available.
+        /// Reads a raw input message, header and keyboard payload together. Returns false if the
+        /// data is no longer available. <paramref name="keyboard"/> is left zeroed for a record of
+        /// any other type, which the caller's check on dwType is expected to discard anyway.
         /// </summary>
-        public static bool TryGetRawInputHeader(IntPtr hRawInput, out RAWINPUTHEADER header)
+        public static bool TryGetRawKeyboardInput(IntPtr hRawInput, out RAWINPUTHEADER header, out RAWKEYBOARD keyboard)
         {
-            int size = Marshal.SizeOf(typeof(RAWINPUTHEADER));
+            header = default;
+            keyboard = default;
+
+            int headerSize = Marshal.SizeOf<RAWINPUTHEADER>();
+            // Sized for the largest record rather than for a keyboard one: GetRawInputData refuses
+            // a buffer too small for whatever arrived, and refusing it would lose the header too.
+            int size = headerSize + 64;
             IntPtr buffer = Marshal.AllocHGlobal(size);
             try
             {
-                uint result = GetRawInputData(hRawInput, RID_HEADER, buffer, ref size, size);
+                uint result = GetRawInputData(hRawInput, RID_INPUT, buffer, ref size, headerSize);
                 if (result == uint.MaxValue || result == 0)
                 {
-                    header = default;
                     return false;
                 }
+
                 header = Marshal.PtrToStructure<RAWINPUTHEADER>(buffer);
+                if (header.dwType == RIM_TYPEKEYBOARD && result >= headerSize + Marshal.SizeOf<RAWKEYBOARD>())
+                {
+                    keyboard = Marshal.PtrToStructure<RAWKEYBOARD>(buffer + headerSize);
+                }
                 return true;
             }
             finally

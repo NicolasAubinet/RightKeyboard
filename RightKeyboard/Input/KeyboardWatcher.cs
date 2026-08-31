@@ -10,16 +10,23 @@ namespace RightKeyboard.Input
     /// Ties raw input, the stored mappings and layout switching together.
     ///
     /// Raw input is the only thing that says which keyboard produced a keystroke, and measurement on
-    /// real hardware settled how it behaves: for a keystroke that is allowed through, the WM_INPUT
-    /// naming the keyboard arrives in the same millisecond as the low level hook runs. For a
-    /// keystroke the hook swallows, it does not arrive at all until the key is let go again.
+    /// real hardware settled how it behaves. The low level hook is called about two milliseconds
+    /// BEFORE the WM_INPUT naming the keyboard is delivered - consistently, every keystroke. And for
+    /// a keystroke the hook swallows, that WM_INPUT does not arrive at all until the key is let go.
     ///
-    /// That kills the obvious idea of holding the first keystroke until the keyboard is known: the
-    /// hold destroys the very information it is waiting for. What works instead is a race we are
-    /// favoured to win. The keystroke is queued to the foreground application as an input message,
-    /// and input messages are the lowest priority thing GetMessage returns - below posted messages.
-    /// So posting WM_INPUTLANGCHANGEREQUEST the instant the raw input names a different keyboard
-    /// normally has the application change layout before it ever translates the key.
+    /// Those two together bound what this class can do, so they are worth stating plainly. While the
+    /// first key after a change of keyboard sits in the hook, which keyboard sent it is not yet
+    /// knowable; and holding it there to find out is precisely what stops the answer ever arriving.
+    /// The first keystroke after changing keyboards therefore cannot be fixed from here, by any
+    /// arrangement of this code. Getting it right needs the device and the key in the same hand,
+    /// which above the driver they never are.
+    ///
+    /// What is left is worth having: switch the instant raw input names a different keyboard, which
+    /// is one or two milliseconds after that first key and puts every keystroke from the second one
+    /// on into the right layout. The switch is posted as WM_INPUTLANGCHANGEREQUEST, which outranks
+    /// the input messages carrying keystrokes, so it lands before any key still queued behind it.
+    /// The hook remains a second chance for a key that arrives while our message loop is behind, and
+    /// swallowing is safe there because the keyboard is by then already known.
     /// </summary>
     public sealed class KeyboardWatcher
     {
@@ -84,20 +91,39 @@ namespace RightKeyboard.Input
         /// </summary>
         public bool ProcessRawInput(IntPtr rawInputHandle)
         {
-            if (!API.TryGetRawInputHeader(rawInputHandle, out RAWINPUTHEADER header))
+            return ProcessRawInput(rawInputHandle, true);
+        }
+
+        /// <summary>
+        /// When <paramref name="applyImmediately"/> is false the keyboard is identified but the
+        /// layout is left alone, so a caller holding the keystroke can switch and replay it itself.
+        /// </summary>
+        private bool ProcessRawInput(IntPtr rawInputHandle, bool applyImmediately)
+        {
+            if (!API.TryGetRawKeyboardInput(rawInputHandle, out RAWINPUTHEADER header, out RAWKEYBOARD keyboard))
             {
                 if (config.VerboseLogging)
                 {
-                    Log.Write("    raw input: header could not be read");
+                    Log.Write("    raw input: could not be read");
                 }
                 return false;
             }
 
             // Logged before the filters below, so a keyboard that never shows up can be told apart
-            // from one that is being filtered out here.
+            // from one that is being filtered out here. The key itself is logged for injected input
+            // in particular: every program that injects looks like one device here, and what it
+            // sends is the only thing left to tell them apart by.
             if (config.VerboseLogging)
             {
-                Log.Write("    raw input type=" + header.dwType + " device=0x" + header.hDevice.ToInt64().ToString("X"));
+                Log.Write(string.Format(
+                    "    raw input type={0} device=0x{1} vk=0x{2} {3} flags=0x{4} msg=0x{5} extra=0x{6}",
+                    header.dwType,
+                    header.hDevice.ToInt64().ToString("X"),
+                    keyboard.VKey.ToString("X2"),
+                    (keyboard.Flags & API.RI_KEY_BREAK) == 0 ? "down" : "up  ",
+                    keyboard.Flags.ToString("X"),
+                    keyboard.Message.ToString("X"),
+                    keyboard.ExtraInformation.ToString("X")));
             }
 
             if (header.dwType != API.RIM_TYPEKEYBOARD)
@@ -112,6 +138,11 @@ namespace RightKeyboard.Input
                 // so it is counted out rather than recognized. What remains is a genuine injected
                 // stream, which is how a steno keyboard reaches the desktop.
                 if (ConsumeSelfInjection())
+                {
+                    return false;
+                }
+
+                if (!IsInjectedDeviceSignal(keyboard))
                 {
                     return false;
                 }
@@ -134,8 +165,56 @@ namespace RightKeyboard.Input
             deviceChangePending = true;
             Log.Write("Active keyboard: " + (currentDevice?.Description ?? "unknown") + " [" + (currentDevice?.StableId ?? "?") + "]");
 
-            ApplyLayoutForCurrentDevice();
+            if (applyImmediately)
+            {
+                ApplyLayoutForCurrentDevice();
+            }
             return true;
+        }
+
+        /// <summary>
+        /// Decides whether an injected keystroke means a keyboard is being typed on, or is only a
+        /// program prodding the input queue. Every injecting program shares the one identity, so
+        /// without this any of them can pass for the steno keyboard: Greenshot taps a right Alt when
+        /// its capture UI opens, and it is not alone - an Alt tap is the usual way to make a window
+        /// take the foreground or to close a menu.
+        ///
+        /// Typing is the signal. Anything that produces text is honoured, because only something
+        /// typing sends it. A bare modifier produces nothing and is ignored, unless it is the key
+        /// the user presses deliberately to announce the switch - which is what gets the layout
+        /// right before the first steno word instead of after it.
+        /// </summary>
+        private bool IsInjectedDeviceSignal(RAWKEYBOARD keyboard)
+        {
+            // A release is not judged on its own: whether the stream counts was decided when the
+            // key went down, and a modifier being let go is the shape of the prodding above.
+            if ((keyboard.Flags & API.RI_KEY_BREAK) != 0)
+            {
+                return false;
+            }
+
+            return keyboard.VKey == config.InjectedTriggerVk || !IsBareModifier(keyboard.VKey);
+        }
+
+        private static bool IsBareModifier(ushort virtualKey)
+        {
+            switch (virtualKey)
+            {
+                case 0x10: // VK_SHIFT
+                case 0x11: // VK_CONTROL
+                case 0x12: // VK_MENU
+                case 0x5B: // VK_LWIN
+                case 0x5C: // VK_RWIN
+                case 0xA0: // VK_LSHIFT
+                case 0xA1: // VK_RSHIFT
+                case 0xA2: // VK_LCONTROL
+                case 0xA3: // VK_RCONTROL
+                case 0xA4: // VK_LMENU
+                case 0xA5: // VK_RMENU
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         /// <summary>Forgets the active device so the next keystroke is re-evaluated.</summary>
@@ -203,7 +282,7 @@ namespace RightKeyboard.Input
         /// Pulls raw input already sitting in our queue without running the message loop. For a key
         /// that was allowed through, its WM_INPUT is usually here by the time the hook runs.
         /// </summary>
-        private void DrainRawInput()
+        private void DrainRawInput(bool applyImmediately)
         {
             if (ownerWindow == IntPtr.Zero)
             {
@@ -212,7 +291,7 @@ namespace RightKeyboard.Input
 
             while (API.PeekMessage(out API.MSG message, ownerWindow, API.WM_INPUT, API.WM_INPUT, API.PM_REMOVE))
             {
-                ProcessRawInput(message.lParam);
+                ProcessRawInput(message.lParam, applyImmediately);
                 // Raw input data is only released once the default window procedure has seen it.
                 API.DefWindowProc(message.hwnd, message.message, message.wParam, message.lParam);
             }
@@ -223,9 +302,15 @@ namespace RightKeyboard.Input
         #region Hook path
 
         /// <summary>
-        /// Hook callback, a second chance rather than the main mechanism: it catches the case where
-        /// raw input has already named a new keyboard but the layout change has not landed yet.
-        /// Returns true when the key was swallowed and replayed.
+        /// Hook callback, a second chance rather than the main mechanism. Normally the raw input for
+        /// this key has not been delivered yet and there is nothing here to know, which is the whole
+        /// reason the first keystroke after a switch comes out in the old layout.
+        ///
+        /// It earns its place when our message loop is behind: raw input naming a new keyboard is
+        /// then already sitting in the queue, and draining it identifies the keyboard while the key
+        /// is still ours to hold. The drain deliberately does not switch the layout itself, which
+        /// would leave nothing to act on and send the key off to be translated against whichever
+        /// layout won the race. Returns true when the key was swallowed and replayed.
         /// </summary>
         public bool OnKey(ref API.KBDLLHOOKSTRUCT key, bool isKeyDown)
         {
@@ -234,8 +319,22 @@ namespace RightKeyboard.Input
                 return false;
             }
 
-            DrainRawInput();
-            return deviceChangePending && SwitchForCurrentDevice(ref key);
+            DrainRawInput(false);
+
+            if (config.VerboseLogging)
+            {
+                Log.Write("    hook key vk=0x" + key.vkCode.ToString("X2") + " pending=" + deviceChangePending);
+            }
+
+            if (deviceChangePending && SwitchForCurrentDevice(ref key))
+            {
+                return true;
+            }
+
+            // Whatever the drain deferred still has to happen, even when the key goes through as it
+            // was: the keyboard is identified now and the next keystroke should not wait for it.
+            ApplyLayoutForCurrentDevice();
+            return false;
         }
 
         /// <summary>
@@ -270,9 +369,20 @@ namespace RightKeyboard.Input
             LayoutSwitcher.ApplyToForeground(foregroundWindow, target.Hkl);
             SystemLayoutChangeRequested?.Invoke(target.Hkl);
 
+            return ReplayAfterSwitch(ref key, "switched to " + target.Name);
+        }
+
+        /// <summary>
+        /// Swallows a key and sends it again, so the application translates it against the layout
+        /// just switched to rather than the one that was active when it was pressed. Returns false
+        /// when it could not be re-sent, which leaves the key to go through untouched - this one
+        /// keystroke keeps the old layout, but it is never lost.
+        /// </summary>
+        private bool ReplayAfterSwitch(ref API.KBDLLHOOKSTRUCT key, string reason)
+        {
             if (!CanInjectIntoForeground())
             {
-                // Cannot replay into this window, so this one key keeps the old layout.
+                // Cannot inject into a window running higher than us, so this key keeps the old layout.
                 return false;
             }
 
@@ -281,7 +391,7 @@ namespace RightKeyboard.Input
             {
                 NoteSelfInjection();
             }
-            Log.Write(string.Format("Switched to {0} before key sc={1}, replayed={2}", target.Name, key.scanCode, replayed));
+            Log.Write(string.Format("Held key sc={0} ({1}), replayed={2}", key.scanCode, reason, replayed));
             return replayed;
         }
 

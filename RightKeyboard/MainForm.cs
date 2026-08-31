@@ -256,7 +256,7 @@ namespace RightKeyboard
                     config.FixFirstKeystroke = false;
                     fixFirstKeystrokeItem.Checked = false;
                     MessageBox.Show(
-                        "RightKeyboard could not install the keyboard hook, so the first keystroke after switching keyboards will still use the previous layout.",
+                        "RightKeyboard could not install the keyboard hook. Layout switching still works; only the occasional keystroke that arrives while RightKeyboard is busy will use the previous layout.",
                         "RightKeyboard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }

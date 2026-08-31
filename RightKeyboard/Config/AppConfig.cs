@@ -34,11 +34,22 @@ namespace RightKeyboard.Config
         public int Version { get; set; } = 2;
 
         /// <summary>
-        /// Install the low level keyboard hook. It is a second chance rather than the main mechanism:
-        /// the layout is switched from the raw input path, and the hook only catches a keystroke that
-        /// arrives before that switch has landed.
+        /// Install the low level keyboard hook. A second chance rather than the main mechanism: the
+        /// layout is switched from the raw input path, and the hook only catches a keystroke that
+        /// arrives while the message loop is behind. It cannot save the first key after changing
+        /// keyboards - nothing above the driver can, see KeyboardWatcher - so leaving this off costs
+        /// less than the name suggests.
         /// </summary>
         public bool FixFirstKeystroke { get; set; } = true;
+
+        /// <summary>
+        /// Virtual key code that an injecting program may press to mean "I am the keyboard now",
+        /// default VK_CONTROL. Every program that injects keystrokes shares one identity, so a bare
+        /// modifier from that stream is ignored unless it is this key - otherwise any program that
+        /// taps a modifier to move the focus around changes the layout. Anything that types text is
+        /// honoured whatever this is set to.
+        /// </summary>
+        public int InjectedTriggerVk { get; set; } = 0x11;
 
         /// <summary>Ask which layout to use when an unmapped keyboard is typed on.</summary>
         public bool PromptForUnknownDevices { get; set; } = true;

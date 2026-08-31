@@ -839,3 +839,6 @@ FodyWeavers.xsd
 
 # Build output of the publish script
 publish/
+
+# Source, not the build architecture folder the template rule above means
+!RightKeyboard/Win32/
