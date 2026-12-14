@@ -48,7 +48,7 @@ The whole mechanism can be turned off from the tray menu (**Fix first keystroke*
 - Layout names for secondary layouts are resolved through the registry's `Layout Id` values, with the culture display name as a fallback.
 - Single instance, enforced with a mutex — two copies would fight over the layout on every keystroke.
 - **Start with Windows** toggle in the tray menu.
-- Optional logging to `%APPDATA%\RightKeyboard\log.txt`, which records the keyboard detected for each switch and whether the replay succeeded.
+- Optional logging to `%APPDATA%\RightKeyboard\log.txt`, which records the keyboard detected for each switch and whether the replay succeeded. Each line is dated, and at 5 MB the file is moved to `log.old.txt`, so at most about 10 MB of log is kept.
 - Migrated from .NET Framework 4.8 to .NET 6 with an SDK-style project, so it builds with `dotnet build` and no Visual Studio targeting pack.
 
 ## Building
