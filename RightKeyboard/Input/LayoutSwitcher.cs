@@ -36,8 +36,11 @@ namespace RightKeyboard.Input
         }
 
         /// <summary>
-        /// Tells the rest of the system about the change: every other top level window, plus the
-        /// default layout for windows created from now on. Too slow for the keystroke path.
+        /// Makes the layout the system default, so other windows pick it up when they next take the
+        /// focus - what the Windows layout hotkey does. Nothing is sent to them: a request posted to
+        /// every top level window also reaches the hidden text services windows inside other
+        /// applications, and handling it there froze Fork's UI thread for good. SPIF_SENDCHANGE is
+        /// left out for the same reason, as it broadcasts WM_SETTINGCHANGE to every window.
         /// </summary>
         public static void ApplyToSystem(uint hkl)
         {
@@ -47,10 +50,7 @@ namespace RightKeyboard.Input
             }
 
             var handle = new IntPtr(unchecked((int)hkl));
-
-            uint recipients = API.BSM_APPLICATIONS;
-            API.BroadcastSystemMessage(API.BSF_POSTMESSAGE, ref recipients, API.WM_INPUTLANGCHANGEREQUEST, IntPtr.Zero, handle);
-            API.SystemParametersInfo(API.SPI_SETDEFAULTINPUTLANG, 0, new[] { handle }, API.SPIF_SENDCHANGE);
+            API.SystemParametersInfo(API.SPI_SETDEFAULTINPUTLANG, 0, new[] { handle }, 0);
         }
     }
 }

@@ -53,8 +53,8 @@ namespace RightKeyboard.Input
         public event Action<KeyboardDevice> UnknownDeviceUsed;
 
         /// <summary>
-        /// Raised when the system wide half of the switch is due. Deliberately not done inline: it
-        /// broadcasts to every top level window and would blow the timing budget of the race above.
+        /// Raised when the system wide half of the switch is due: making the layout the default for
+        /// the other windows. Kept off the keystroke path, which has no time to spare for it.
         /// </summary>
         public event Action<uint> SystemLayoutChangeRequested;
 

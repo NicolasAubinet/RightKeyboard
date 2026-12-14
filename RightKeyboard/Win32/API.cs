@@ -202,7 +202,6 @@ namespace RightKeyboard.Win32
         public const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
 
         public const int SPI_SETDEFAULTINPUTLANG = 90;
-        public const int SPIF_SENDCHANGE = 2;
 
         public const uint KLF_ACTIVATE = 0x00000001;
 
@@ -235,12 +234,6 @@ namespace RightKeyboard.Win32
         [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr[] pvParam, uint fWinIni);
-
-        public const uint BSM_APPLICATIONS = 0x00000008;
-        public const uint BSF_POSTMESSAGE = 0x00000010;
-
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern int BroadcastSystemMessage(uint dwFlags, ref uint lpdwRecipients, uint uiMessage, IntPtr wParam, IntPtr lParam);
 
         #endregion
 

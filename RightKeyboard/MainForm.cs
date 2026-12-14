@@ -149,8 +149,8 @@ namespace RightKeyboard
 
         private void OnSystemLayoutChangeRequested(uint hkl)
         {
-            // Runs on the message loop rather than inside the hook: the broadcast is far too slow
-            // to sit on the keystroke path.
+            // Runs on the message loop rather than inside the hook, to keep the keystroke path as
+            // short as possible.
             BeginInvoke(new Action(() => LayoutSwitcher.ApplyToSystem(hkl)));
         }
 
