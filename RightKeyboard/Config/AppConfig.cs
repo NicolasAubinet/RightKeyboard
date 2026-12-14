@@ -44,10 +44,11 @@ namespace RightKeyboard.Config
 
         /// <summary>
         /// Virtual key code that an injecting program may press to mean "I am the keyboard now",
-        /// default VK_CONTROL. Every program that injects keystrokes shares one identity, so a bare
-        /// modifier from that stream is ignored unless it is this key - otherwise any program that
-        /// taps a modifier to move the focus around changes the layout. Anything that types text is
-        /// honoured whatever this is set to.
+        /// default VK_CONTROL. Every program that injects keystrokes shares one identity, so a key
+        /// that produces no text - a bare modifier, or a system key like volume or PrintScreen - is
+        /// ignored from that stream unless it is this key - otherwise any program that taps one of
+        /// those to move the focus around or fire an OEM hotkey changes the layout. Anything that
+        /// types text is honoured whatever this is set to.
         /// </summary>
         public int InjectedTriggerVk { get; set; } = 0x11;
 

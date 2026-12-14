@@ -177,12 +177,16 @@ namespace RightKeyboard.Input
         /// program prodding the input queue. Every injecting program shares the one identity, so
         /// without this any of them can pass for the steno keyboard: Greenshot taps a right Alt when
         /// its capture UI opens, and it is not alone - an Alt tap is the usual way to make a window
-        /// take the foreground or to close a menu.
+        /// take the foreground or to close a menu. OEM hotkey drivers are the same story from the
+        /// other direction: a laptop's volume, media and PrintScreen keys are commonly synthesized
+        /// with SendInput rather than delivered as raw input from the keyboard itself, and none of
+        /// them are bare modifiers.
         ///
         /// Typing is the signal. Anything that produces text is honoured, because only something
-        /// typing sends it. A bare modifier produces nothing and is ignored, unless it is the key
-        /// the user presses deliberately to announce the switch - which is what gets the layout
-        /// right before the first steno word instead of after it.
+        /// typing sends it. A key that produces no text - a bare modifier or one of the system keys
+        /// above - is ignored, unless it is the key the user presses deliberately to announce the
+        /// switch - which is what gets the layout right before the first steno word instead of after
+        /// it.
         /// </summary>
         private bool IsInjectedDeviceSignal(RAWKEYBOARD keyboard)
         {
@@ -193,10 +197,10 @@ namespace RightKeyboard.Input
                 return false;
             }
 
-            return keyboard.VKey == config.InjectedTriggerVk || !IsBareModifier(keyboard.VKey);
+            return keyboard.VKey == config.InjectedTriggerVk || !IsNonTypingKey(keyboard.VKey);
         }
 
-        private static bool IsBareModifier(ushort virtualKey)
+        private static bool IsNonTypingKey(ushort virtualKey)
         {
             switch (virtualKey)
             {
@@ -211,6 +215,26 @@ namespace RightKeyboard.Input
                 case 0xA3: // VK_RCONTROL
                 case 0xA4: // VK_LMENU
                 case 0xA5: // VK_RMENU
+                case 0x2C: // VK_SNAPSHOT (PrintScreen)
+                case 0x5F: // VK_SLEEP
+                case 0xA6: // VK_BROWSER_BACK
+                case 0xA7: // VK_BROWSER_FORWARD
+                case 0xA8: // VK_BROWSER_REFRESH
+                case 0xA9: // VK_BROWSER_STOP
+                case 0xAA: // VK_BROWSER_SEARCH
+                case 0xAB: // VK_BROWSER_FAVORITES
+                case 0xAC: // VK_BROWSER_HOME
+                case 0xAD: // VK_VOLUME_MUTE
+                case 0xAE: // VK_VOLUME_DOWN
+                case 0xAF: // VK_VOLUME_UP
+                case 0xB0: // VK_MEDIA_NEXT_TRACK
+                case 0xB1: // VK_MEDIA_PREV_TRACK
+                case 0xB2: // VK_MEDIA_STOP
+                case 0xB3: // VK_MEDIA_PLAY_PAUSE
+                case 0xB4: // VK_LAUNCH_MAIL
+                case 0xB5: // VK_LAUNCH_MEDIA_SELECT
+                case 0xB6: // VK_LAUNCH_APP1
+                case 0xB7: // VK_LAUNCH_APP2
                     return true;
                 default:
                     return false;
